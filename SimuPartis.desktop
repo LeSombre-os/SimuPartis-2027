@@ -2,9 +2,9 @@
 Type=Application
 Name=▶ SimuPartis
 Comment=DOUBLE-CLIQUER ICI pour lancer l'app (pas sur lancer.sh)
-Exec=gnome-terminal -- /media/lesombre/2A14-B525/SSD_E/Opencode/SimuPartis/lancer.sh
+Exec=bash "/media/lesombre/2A14-B525/SSD_E/Opencode/SimuPartis/lancer.sh"
 Icon=applications-science
 Path=/media/lesombre/2A14-B525/SSD_E/Opencode/SimuPartis
-Terminal=false
+Terminal=true
 Categories=Education;Science;
 StartupNotify=false

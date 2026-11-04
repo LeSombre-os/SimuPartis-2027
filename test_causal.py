@@ -6,7 +6,7 @@ from data.regions import REGIONS
 
 print("=== Test simulation causale v2 ===")
 programmes = {'lfi': LFI_POLICY, 'rn': RN_POLICY}
-resultats, regions, details = simuler_multiples(programmes, 5)
+resultats, regions, _, _ = simuler_multiples(programmes, 5)
 
 for pid in resultats:
     if pid == 'tendanciel':

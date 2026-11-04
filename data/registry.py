@@ -6,6 +6,7 @@ from data.renaissance import RENAISSANCE_PROGRAM
 from data.lr import LR_PROGRAM
 from data.reconquete import RECONQUETE_PROGRAM
 from data.pcf import PCF_PROGRAM
+from data.nouvelle_energie import NOUVELLE_ENERGIE_PROGRAM
 
 PARTIS = {
     "lfi": {
@@ -55,6 +56,12 @@ PARTIS = {
         "couleur": "#E00000",
         "candidat": "Fabien Roussel",
         "programme": PCF_PROGRAM,
+    },
+    "nouvelle_energie": {
+        "nom": "Nouvelle Énergie",
+        "couleur": "#00A6F0",
+        "candidat": "David Lisnard",
+        "programme": NOUVELLE_ENERGIE_PROGRAM,
     },
 }
 

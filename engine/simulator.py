@@ -12,6 +12,13 @@ from engine.accounting import compute_tax_revenues, compute_government_spending
 from engine.regional import compute_regional_outcomes
 from engine.mesures_converter import convertir
 from engine.households import compute_households
+from engine.measure_caps import clamp_direct_adjustment
+from engine.state import init_state
+from engine.realism import validation_etat, clamp_chomage, clamp_inflation, clamp_dette, clamp_deficit, clamp_pib_variation
+from engine.macro import compute_residual as _compute_residual
+from engine.fiscal import ajustements_to_params as _ajustements_to_params
+from engine.environment import apply_environment as _environment_block
+from engine.migration import apply_migration as _migration_block
 
 
 def _parametres_annee(policy, annee):
@@ -38,93 +45,8 @@ def _parametres_annee(policy, annee):
     return params
 
 
-def _compute_residual(etat, params):
-    consommation = compute_household_consumption(etat, params)
-    investissement = compute_firm_investment(etat, params)
-    depenses = compute_government_spending(etat, params)
-    g_public = depenses["consommation_publique"]
-    pib = etat["pib_nominal"]
-
-    importations = C["propension_importer"]["valeur"] * (consommation + investissement + g_public)
-    # Base exports: 30% of PIB, adjusted by real exchange rate (r > 1 → domestic stronger → exports down)
-    export_base = 0.30 * pib / max(params.get("taux_change_reel", 1.0), 0.001)
-    exportations = export_base * (1 + C["croissance_marche_exterieur"]["valeur"])
-    nx = max(-0.05 * pib, min(0.05 * pib, exportations - importations))
-
-    c_ratio = consommation / max(pib, 1)
-    i_ratio = investissement / max(pib, 1)
-    g_ratio = g_public / max(pib, 1)
-    nx_ratio = nx / max(pib, 1)
-
-    return max(0.0, 1.0 - (c_ratio + i_ratio + g_ratio + nx_ratio))
-
-
 def _initialiser_etat():
-    bv = get_baseline_values()
-    etat = {
-        "pib_reel": bv["pib"],
-        "pib_nominal": bv["pib"],
-        "chomage": bv["chomage"],
-        "inflation": bv["inflation"] / 100,
-        "dette_publique_pct": bv["dette_publique"],
-        "deficit_pct": bv["deficit_public"],
-        "smic_net": bv["smic_net"],
-        "gini": bv["gini"],
-        "taux_pauvrete": bv["taux_pauvrete"],
-        "co2_mt": bv["co2"],
-        "part_enr_pct": bv["part_enr"],
-        "qualite_air": bv["qualite_air"],
-        "criminalite": bv["criminalite"],
-        "solde_migratoire": bv["solde_migratoire"],
-
-        "capital": 5.1 * bv["pib"],
-        "emploi": 28000000,
-        "population_active_15_64": 30000000,
-        "nb_retraites": 17000000,
-        "salaire_moyen": 55000,
-        "prix": 1.0,
-        "prix_base": 1.0,
-        "gos": 0.32 * bv["pib"],
-        "masse_salariale": 0.52 * bv["pib"],
-        "revenu_brut_ménages": 0.75 * bv["pib"],
-        "impot_revenu": 0.024 * bv["pib"],
-        "cotisations_salariales": 0.06 * bv["pib"],
-        "isf_paye": 0,
-        "consommation": 0.55 * bv["pib"],
-        "valeur_ajoutee_entreprises": 0.85 * bv["pib"],
-        "profits_moyen_3ans": 0.25 * bv["pib"],
-        "dette_publique_nominale": 1.156 * bv["pib"],
-        "police_effectifs": 250000,
-        "justice_effectifs": 95000,
-        "revenus_capital": 0.08 * bv["pib"],
-
-        "pib_reel_prev": bv["pib"],
-        "salaire_reel": 55000,
-        "salaire_reel_prev": 55000,
-        "chomage_initial": bv["chomage"],
-        "pouvoir_achat": 100.0,
-    }
-    etat["residual_ratio"] = _compute_residual(etat, POLICY_BASELINE)
-    return etat
-
-
-def _ajustements_to_params(ajustements, params):
-    if not ajustements:
-        return
-    croissance_rec = 0.0
-    croissance_once = 0.0
-    for m in ajustements:
-        if m.get("cible") != "pib" or m.get("type") != "pct_add":
-            continue
-        if m.get("recurrent"):
-            croissance_rec += m["valeur"] / 100
-        else:
-            croissance_once += m["valeur"] / 100
-    if croissance_rec:
-        prev = params.get("_croissance_recurrente", 0.0)
-        params["_croissance_recurrente"] = prev + croissance_rec
-    if croissance_once:
-        params["_croissance_once"] = params.get("_croissance_once", 0.0) + croissance_once
+    return init_state()
 
 
 def _set_or_add(etat, key, val, typ):
@@ -143,39 +65,50 @@ def _apply_ajustements(etat, ajustements):
         val = m["valeur"]
         if cible == "chomage":
             if typ == "set":
-                etat["chomage"] = max(3.0, min(20.0, val))
+                etat["chomage"] = clamp_direct_adjustment(cible, val, typ)
             else:
-                etat["chomage"] = max(3.0, min(20.0, etat["chomage"] + val))
+                etat["chomage"] = max(3.0, min(20.0, etat["chomage"] + clamp_direct_adjustment(cible, val, typ)))
         elif cible == "inflation":
             if typ == "set":
-                etat["inflation"] = max(-0.01, min(0.06, val / 100))
+                etat["inflation"] = clamp_direct_adjustment(cible, val, typ)
             else:
-                etat["inflation"] = max(-0.01, min(0.06, etat["inflation"] + val / 100))
+                # keep Phillips curve and demand-gap dynamics decisive.
+                etat["inflation"] = max(-0.01, min(0.06, etat["inflation"] + clamp_direct_adjustment(cible, val, typ)))
         elif cible == "gini":
             if typ == "set":
-                etat["gini"] = max(0.20, min(0.60, val))
+                etat["gini"] = clamp_direct_adjustment(cible, val, typ)
             else:
-                etat["gini"] = max(0.20, min(0.60, etat["gini"] + val))
+                # direct redistribution effects should remain small relative to census dynamics.
+                etat["gini"] = max(0.20, min(0.60, etat["gini"] + clamp_direct_adjustment(cible, val, typ)))
         elif cible == "taux_pauvrete":
-            _set_or_add(etat, "taux_pauvrete", val, typ)
+            # derive from unemployment/gini, not a direct policy lever alone.
+            if typ == "set":
+                etat["taux_pauvrete"] = clamp_direct_adjustment(cible, val, typ)
+            else:
+                etat["taux_pauvrete"] = max(5.0, min(30.0, etat["taux_pauvrete"] + clamp_direct_adjustment(cible, val, typ)))
         elif cible == "co2":
             if typ == "set":
-                etat["co2_mt"] = max(100, val)
+                etat["co2_mt"] = clamp_direct_adjustment("co2", val, typ)
             else:
-                etat["co2_mt"] *= (1 + val / 100)
+                # ponytail: policy shocks cannot be assumed linear forever; 5%/yr cap.
+                relative = clamp_direct_adjustment("co2", val, typ)
+                etat["co2_mt"] *= (1 + relative)
         elif cible == "part_enr":
+            val = clamp_direct_adjustment("part_enr", val, typ)
             _set_or_add(etat, "part_enr_pct", val, typ)
         elif cible == "qualite_air":
+            val = clamp_direct_adjustment("qualite_air", val, typ)
             _set_or_add(etat, "qualite_air", val, typ)
         elif cible == "criminalite":
+            val = clamp_direct_adjustment("criminalite", val, typ)
             _set_or_add(etat, "criminalite", val, typ)
         elif cible == "solde_migratoire":
             if typ == "set":
                 etat["solde_migratoire"] = int(val)
             elif typ == "pct":
-                etat["solde_migratoire"] = int(etat["solde_migratoire"] * (1 + val / 100))
+                etat["solde_migratoire"] = int(etat["solde_migratoire"] * (1 + max(-0.5, min(0.5, val / 100))))
             else:
-                etat["solde_migratoire"] += int(val)
+                etat["solde_migratoire"] += max(-50000, min(50000, int(val)))
         elif cible == "pouvoir_achat":
             _set_or_add(etat, "pouvoir_achat", val, typ)
 
@@ -287,8 +220,11 @@ def _compute_year(etat, params):
         croissance = min(croissance, max(plafond_croissance, 0))
     etat["pib_reel"] *= (1 + croissance)
 
-    # 8. Inflation (Phillips curve via output gap, anchored at 2%)
-    inflation = 0.02 - C["phillips_coeff"]["valeur"] * demand_gap
+    # 8. Inflation (Phillips curve via output gap, anchored at 2%, with inertia)
+    # Phillips pressure candidate; smoothed by inertie to avoid year-on-year jumps
+    inflation_candidate = 0.02 - C["phillips_coeff"]["valeur"] * demand_gap
+    inflation = (C["inertie_inflation"]["valeur"] * etat["inflation"]
+                 + (1 - C["inertie_inflation"]["valeur"]) * inflation_candidate)
     inflation = max(-0.01, min(0.06, inflation))
     etat["inflation"] = inflation
     etat["prix"] = prix_fixe * (1 + inflation)
@@ -299,6 +235,8 @@ def _compute_year(etat, params):
         m["valeur"] for m in params.get("_ajustements", [])
         if isinstance(m, dict) and m.get("cible") == "deficit_public"
     )
+    # keep direct policy effects from dominating public financing.
+    ajust_deficit = clamp_direct_adjustment("deficit_public", ajust_deficit, "add")
     deficit_nom = depenses["total"] - recettes_total
     deficit_nom += ajust_deficit / 100 * etat["pib_nominal"]
     etat["dette_publique_nominale"] += deficit_nom
@@ -324,20 +262,8 @@ def _compute_year(etat, params):
     etat["taux_pauvrete"] = max(5.0, taux_pauvrete_base + effet_isf - smic_effect)
 
     # 12. CO2, ENR, environment
-    etat["co2_mt"] *= (1 + C["elasticite_co2_pib"]["valeur"] * croissance_pib)
-    if params.get("renovation_thermique_mds", 0) > 0:
-        etat["co2_mt"] *= (1 - 0.015 * params["renovation_thermique_mds"])
-    if params.get("co2_taux_plancher", 0) > 0:
-        etat["co2_mt"] *= (1 - 0.01 * params["co2_taux_plancher"] / 50)
-    etat["part_enr_pct"] += 1.0 + params.get("enr_subventions", 0) * 100
-    if params.get("nationalisation_energie"):
-        etat["part_enr_pct"] += 3.0
-    # Cost of green transition: reduces growth when ENR investment is high
-    if etat["part_enr_pct"] > 30:
-        cout_transition = C["cout_transition_verte_pib"]["valeur"] * (etat["part_enr_pct"] - 30) / 50
-        croissance -= cout_transition
-    etat["qualite_air"] = 100 - (etat["co2_mt"] / 364 - 1) * 20 + (etat["part_enr_pct"] - 27) * 0.5
-    etat["solde_migratoire"] = 176000 * (1 + params.get("immigration_quotas", 0))
+    croissance = _environment_block(etat, params, croissance_pib, croissance)
+    _migration_block(etat, params)
     etat["criminalite"] = 100 - (etat["police_effectifs"] - 250000) * 0.0003
     etat["smic_net"] = params.get("smic_brut", 1823) * 0.78
 
@@ -374,6 +300,20 @@ def _compute_year(etat, params):
         etat["pib_nominal"] = etat["pib_reel"] * etat["prix"]
         etat["dette_publique_pct"] = (etat["dette_publique_nominale"] / max(etat["pib_nominal"], 1)) * 100
 
+    # Garde-fous de réalisme : bornes sur les indicateurs macro clés
+    etat["chomage"] = clamp_chomage(etat.get("chomage", 8.1))
+    etat["inflation"] = clamp_inflation(etat.get("inflation", 0.024))
+    etat["dette_publique_pct"] = clamp_dette(etat.get("dette_publique_pct", 115.6))
+    etat["deficit_pct"] = clamp_deficit(etat.get("deficit_pct", 5.1))
+
+    # Variation du PIB réel bornée (évite les chocs de +/- 30 % irréalistes)
+    pib_prev = etat.get("pib_reel_prev", etat.get("pib_reel", 3010))
+    if pib_prev > 0:
+        var = (etat["pib_reel"] - pib_prev) / pib_prev
+        var = clamp_pib_variation(var)
+        etat["pib_reel"] = pib_prev * (1 + var)
+        etat["pib_nominal"] = etat["pib_reel"] * etat.get("prix", 1.0)
+
     return etat
 
 
@@ -401,6 +341,7 @@ def _capturer(etat, params=None):
         "effectifs_police": int(etat.get("police_effectifs", 250000)),
         "solde_migratoire": int(etat.get("solde_migratoire", 176000)),
         "depenses_defense": round(params.get("depenses_defense_pib", 0.021) * 100, 2),
+        "alertes": validation_etat(etat),
     }
     if etat.get("_quintiles"):
         for q, data in etat["_quintiles"].items():
@@ -474,11 +415,13 @@ def simuler_multiples(programmes, annees=5, groupes_par_parti=None, on_partie=No
     resultats = {}
     regions = {}
     details = {}
+    alertes = {}
 
     tend_hist, tend_reg = simuler(None, annees, stress_enabled=stress_enabled, stress_severity=stress_severity)
     resultats["tendanciel"] = tend_hist
     regions["tendanciel"] = tend_reg
     details["tendanciel"] = _build_details(None, annees)
+    alertes["tendanciel"] = [a for h in tend_hist for a in h.get("alertes", [])]
 
     prog_list = list(programmes.items())
     total = len(prog_list)
@@ -490,5 +433,6 @@ def simuler_multiples(programmes, annees=5, groupes_par_parti=None, on_partie=No
         resultats[pid] = hist
         regions[pid] = reg
         details[pid] = _build_details(converted, annees)
+        alertes[pid] = [a for h in hist for a in h.get("alertes", [])]
 
-    return resultats, regions, details
+    return resultats, regions, details, alertes

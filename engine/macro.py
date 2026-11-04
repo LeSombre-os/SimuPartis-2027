@@ -1,3 +1,6 @@
+# Pure extraction (no behavior change) reference: helpers/macro logic extracted from engine/simulator.py.
+# Source: engine/simulator.py
+
 OKUN_COEFF = -0.35
 NAIRU = 7.5
 PHILLIPS_COEFF = -0.3
@@ -251,3 +254,32 @@ def appliquer_macro(parametres, annee):
     parametres["qualite_air"] = round(parametres["qualite_air"], 2)
 
     return changements
+
+
+# --- Pure extraction from engine/simulator.py (_compute_residual) -----------------
+def compute_residual(etat, params):
+    """Residual demand ratio after C+I+G+NX. Pure extraction, no behavior change."""
+    from data.calibration import COEFFICIENTS as C
+    from engine.behaviors import compute_household_consumption, compute_firm_investment
+    from engine.accounting import compute_government_spending
+
+    consommation = compute_household_consumption(etat, params)
+    investissement = compute_firm_investment(etat, params)
+    depenses = compute_government_spending(etat, params)
+    g_public = depenses["consommation_publique"]
+    pib = etat["pib_nominal"]
+
+    importations = C["propension_importer"]["valeur"] * (consommation + investissement + g_public)
+    export_base = 0.30 * pib / max(params.get("taux_change_reel", 1.0), 0.001)
+    exportations = export_base * (1 + C["croissance_marche_exterieur"]["valeur"])
+    nx = max(-0.05 * pib, min(0.05 * pib, exportations - importations))
+
+    c_ratio = consommation / max(pib, 1)
+    i_ratio = investissement / max(pib, 1)
+    g_ratio = g_public / max(pib, 1)
+    nx_ratio = nx / max(pib, 1)
+
+    return max(0.0, 1.0 - (c_ratio + i_ratio + g_ratio + nx_ratio))
+
+
+_compute_residual = compute_residual

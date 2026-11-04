@@ -3,7 +3,7 @@ from engine.simulator import simuler_multiples
 from data.registry import PARTIS
 
 programmes = {pid: info['programme'] for pid, info in PARTIS.items()}
-resultats, _, _ = simuler_multiples(programmes, 5)
+resultats, _, _, _ = simuler_multiples(programmes, 5)
 
 print(f'=== Simulation {len(programmes)} partis sur 5 ans ===')
 print()

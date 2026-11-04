@@ -3,7 +3,7 @@ from data.registry import PARTIS, get_partis_disponibles
 from data.baseline import BASELINE
 
 progs = {k: v['programme'] for k, v in PARTIS.items()}
-resultats, _, _ = simuler_multiples(progs, 5)
+resultats, _, _, _ = simuler_multiples(progs, 5)
 
 SCORE_W = {
     'economie': {'poids': 0.35, 'label': 'Économie',
